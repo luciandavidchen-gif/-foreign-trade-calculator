@@ -132,6 +132,30 @@ th{color:#966a16}
   </select>
 </nav>
 
+
+<section class="panel" id="authPanel" style="max-width:900px;margin:0 auto 18px">
+  <h2>🔐 云端账户登录</h2>
+  <p class="note">登录后，订单将保存到你的 Supabase 云端账户，并由数据库权限隔离不同用户的数据。</p>
+  <div class="grid" id="authFields">
+    <div class="field">
+      <label for="authEmail">邮箱</label>
+      <input id="authEmail" type="email" autocomplete="username" placeholder="输入邮箱地址">
+    </div>
+    <div class="field">
+      <label for="authPassword">密码</label>
+      <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 6 位密码">
+    </div>
+  </div>
+  <div class="actions" id="authActions">
+    <button class="gold-btn" onclick="handleAuth('signin')">登录</button>
+    <button class="secondary" onclick="handleAuth('signup')">注册新账户</button>
+  </div>
+  <div class="actions hidden" id="signedInActions">
+    <button class="secondary" onclick="handleAuth('signout')">退出登录</button>
+  </div>
+  <div class="status" id="authStatus">正在连接云端服务……</div>
+</section>
+
 <main>
 <section id="calcPage">
   <div class="panel">
@@ -258,7 +282,14 @@ th{color:#966a16}
 </section>
 </main>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL = "https://buestrwpegpwmnhwdfjl.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_2RGNsqbwcEc9ZzPn89VeKg_1yspFrLM";
+let supabaseClient = null;
+let currentUser = null;
+let cloudOrders = [];
+
 const currencies = [
 "CNY","USD","EUR","JPY","SAR","CAD","GBP","MXN","AED",
 "RUB","HKD","AUD","SGD","CHF","TRY","KRW","THB","INR","BRL","ZAR"
@@ -358,60 +389,118 @@ function calculate(){
   }
 }
 
-function getOrders(){
-  try{return JSON.parse(localStorage.getItem("fortuneOrders")||"[]")}
-  catch(e){return []}
+
+function formatOrderDate(value){
+  if(!value) return "";
+  const d=new Date(value);
+  return Number.isNaN(d.getTime())?String(value):d.toLocaleString("zh-CN");
 }
 
-function saveOrder(){
+async function loadOrders(){
+  if(!supabaseClient || !currentUser){
+    cloudOrders=[];
+    renderOrders();
+    return;
+  }
+  const {data,error}=await supabaseClient
+    .from("orders")
+    .select("*")
+    .order("order_date",{ascending:false});
+  if(error){
+    document.getElementById("authStatus").textContent="订单读取失败："+error.message;
+    return;
+  }
+  cloudOrders=data||[];
+  renderOrders();
+}
+
+async function saveOrder(){
+  if(!currentUser){
+    alert("请先登录云端账户，再保存订单。");
+    return;
+  }
   calculate();
   if(!latestResult) return;
   const name=document.getElementById("orderName").value.trim();
   if(!name){alert("请先填写订单名称");return}
-  const order={
-    id:Date.now(),
-    name,
-    date:document.getElementById("orderDate").value,
-    account:document.getElementById("account").value,
-    sale:val("sale"),
-    saleCurrency:document.getElementById("saleCurrency").value,
-    product:val("product"),
-    productCurrency:document.getElementById("productCurrency").value,
-    shipping:val("shipping"),
-    shippingCurrency:document.getElementById("shippingCurrency").value,
-    labor:val("labor"),
-    laborCurrency:document.getElementById("laborCurrency").value,
-    other:val("other"),
-    otherCurrency:document.getElementById("otherCurrency").value,
-    fees:val("fees"),
-    feesCurrency:document.getElementById("feesCurrency").value,
-    result:latestResult
+
+  const currencyRate=(currency)=>currency==="CNY"?1:Number(rates[currency]||0);
+  const dateValue=document.getElementById("orderDate").value;
+  const orderDate=dateValue?new Date(dateValue).toISOString():new Date().toISOString();
+
+  const sale=val("sale"), product=val("product"), shipping=val("shipping");
+  const labor=val("labor"), other=val("other"), fees=val("fees");
+  const saleCurrency=document.getElementById("saleCurrency").value;
+  const productCurrency=document.getElementById("productCurrency").value;
+  const shippingCurrency=document.getElementById("shippingCurrency").value;
+  const laborCurrency=document.getElementById("laborCurrency").value;
+  const otherCurrency=document.getElementById("otherCurrency").value;
+  const feesCurrency=document.getElementById("feesCurrency").value;
+
+  const payload={
+    user_id:currentUser.id,
+    order_name:name,
+    order_date:orderDate,
+    receiving_account:document.getElementById("account").value,
+    sale_amount:sale,
+    sale_currency:saleCurrency,
+    sale_exchange_rate:currencyRate(saleCurrency),
+    sale_cny:latestResult.income,
+    product_cost:product,
+    product_currency:productCurrency,
+    product_exchange_rate:currencyRate(productCurrency),
+    product_cny:toCNY(product,productCurrency),
+    shipping_cost:shipping,
+    shipping_currency:shippingCurrency,
+    shipping_exchange_rate:currencyRate(shippingCurrency),
+    shipping_cny:toCNY(shipping,shippingCurrency),
+    labor_cost:labor,
+    labor_currency:laborCurrency,
+    labor_exchange_rate:currencyRate(laborCurrency),
+    labor_cny:toCNY(labor,laborCurrency),
+    other_cost:other,
+    other_currency:otherCurrency,
+    other_exchange_rate:currencyRate(otherCurrency),
+    other_cny:toCNY(other,otherCurrency),
+    fees_cost:fees,
+    fees_currency:feesCurrency,
+    fees_exchange_rate:currencyRate(feesCurrency),
+    fees_cny:toCNY(fees,feesCurrency),
+    total_cost_cny:latestResult.totalCost,
+    gross_profit_cny:latestResult.gross,
+    net_profit_cny:latestResult.net,
+    net_margin:latestResult.margin,
+    cost_ratio:latestResult.costRate,
+    notes:""
   };
-  const orders=getOrders();
-  orders.unshift(order);
-  localStorage.setItem("fortuneOrders",JSON.stringify(orders));
-  alert("订单已保存！");
-  renderOrders();
+
+  const status=document.getElementById("authStatus");
+  status.textContent="正在保存订单到云端……";
+  const {error}=await supabaseClient.from("orders").insert(payload);
+  if(error){
+    status.textContent="订单保存失败："+error.message;
+    alert("订单保存失败："+error.message);
+    return;
+  }
+  status.textContent="订单已成功保存到云端账户。";
+  await loadOrders();
   showPage("orders");
 }
 
 function renderOrders(){
-  const orders=getOrders();
   const body=document.getElementById("ordersBody");
-  body.innerHTML=orders.map(o=>`
+  body.innerHTML=cloudOrders.map(o=>`
     <tr>
-      <td>${escapeHTML(o.name)}</td>
-      <td>${escapeHTML(o.date||"")}</td>
-      <td>${Number(o.sale).toLocaleString()} ${o.saleCurrency}</td>
-      <td style="color:${o.result.net>=0?'#26834b':'#c0392b'}">
-        ${fmt(o.result.net)}
+      <td>${escapeHTML(o.order_name||"")}</td>
+      <td>${escapeHTML(formatOrderDate(o.order_date))}</td>
+      <td>${Number(o.sale_amount||0).toLocaleString()} ${escapeHTML(o.sale_currency||"")}</td>
+      <td style="color:${Number(o.net_profit_cny)>=0?'#26834b':'#c0392b'}">
+        ${fmt(Number(o.net_profit_cny||0))}
       </td>
-      <td>
-        <button class="delete" onclick="deleteOrder(${o.id})">删除</button>
-      </td>
+      <td><button class="delete" onclick="deleteOrder('${o.id}')">删除</button></td>
     </tr>
   `).join("");
-  document.getElementById("emptyOrders").classList.toggle("hidden",orders.length>0);
+  document.getElementById("emptyOrders").classList.toggle("hidden",cloudOrders.length>0);
 }
 
 function escapeHTML(s){
@@ -420,11 +509,82 @@ function escapeHTML(s){
   }[c]));
 }
 
-function deleteOrder(id){
+async function deleteOrder(id){
+  if(!currentUser){alert("请先登录");return}
   if(!confirm("确定删除这笔订单吗？")) return;
-  localStorage.setItem("fortuneOrders",
-    JSON.stringify(getOrders().filter(o=>o.id!==id)));
-  renderOrders();
+  const {error}=await supabaseClient.from("orders").delete().eq("id",id);
+  if(error){
+    alert("删除失败："+error.message);
+    return;
+  }
+  await loadOrders();
+}
+
+async function handleAuth(action){
+  if(!supabaseClient){
+    document.getElementById("authStatus").textContent="云端客户端尚未初始化，请刷新页面重试。";
+    return;
+  }
+  const status=document.getElementById("authStatus");
+  if(action==="signout"){
+    const {error}=await supabaseClient.auth.signOut();
+    if(error){status.textContent="退出失败："+error.message;return}
+    return;
+  }
+  const email=document.getElementById("authEmail").value.trim();
+  const password=document.getElementById("authPassword").value;
+  if(!email||!password){alert("请填写邮箱和密码");return}
+  status.textContent=action==="signup"?"正在注册账户……":"正在登录……";
+  const result=action==="signup"
+    ? await supabaseClient.auth.signUp({email,password})
+    : await supabaseClient.auth.signInWithPassword({email,password});
+  if(result.error){
+    status.textContent=(action==="signup"?"注册失败：":"登录失败：")+result.error.message;
+    return;
+  }
+  if(action==="signup" && !result.data.session){
+    status.textContent="注册申请已提交。请检查邮箱并完成验证，然后回来登录。";
+  }else{
+    status.textContent="账户验证成功，正在加载你的订单……";
+  }
+}
+
+async function initSupabase(){
+  const status=document.getElementById("authStatus");
+  if(!window.supabase || !window.supabase.createClient){
+    status.textContent="Supabase 客户端加载失败，请检查网络后刷新页面。";
+    return;
+  }
+  supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+  supabaseClient.auth.onAuthStateChange(async (_event,session)=>{
+    currentUser=session?.user||null;
+    document.getElementById("authFields").classList.toggle("hidden",!!currentUser);
+    document.getElementById("authActions").classList.toggle("hidden",!!currentUser);
+    document.getElementById("signedInActions").classList.toggle("hidden",!currentUser);
+    if(currentUser){
+      status.textContent="已登录："+currentUser.email+"；正在读取你的云端订单……";
+      await loadOrders();
+    }else{
+      cloudOrders=[];
+      renderOrders();
+      status.textContent="尚未登录。请登录或注册账户后使用云端订单。";
+    }
+  });
+  const {data,error}=await supabaseClient.auth.getSession();
+  if(error){
+    status.textContent="读取登录状态失败："+error.message;
+    return;
+  }
+  currentUser=data.session?.user||null;
+  document.getElementById("authFields").classList.toggle("hidden",!!currentUser);
+  document.getElementById("authActions").classList.toggle("hidden",!!currentUser);
+  document.getElementById("signedInActions").classList.toggle("hidden",!currentUser);
+  if(currentUser){
+    status.textContent="已登录："+currentUser.email+"；正在读取你的云端订单……";
+    await loadOrders();
+  }else{
+    status.textContent="Supabase 已连接。请登录或注册账户后使用云端订单。";
+  }
 }
 
 function showPage(page){
@@ -479,6 +639,7 @@ function changeLanguage(){
 }
 
 initCurrencies();
+initSupabase();
 loadRates();
 calculate();
 renderOrders();
