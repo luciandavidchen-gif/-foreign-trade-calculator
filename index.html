@@ -537,7 +537,7 @@ async function handleAuth(action){
   if(!email||!password){alert("请填写邮箱和密码");return}
   status.textContent=action==="signup"?"正在注册账户……":"正在登录……";
   const result=action==="signup"
-    ? await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/foreign-trade-calculator/"}})
+    ? await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/-foreign-trade-calculator/"}})
     : await supabaseClient.auth.signInWithPassword({email,password});
   if(result.error){
     status.textContent=(action==="signup"?"注册失败：":"登录失败：")+result.error.message;
@@ -562,7 +562,7 @@ async function handleResendConfirmation(){
   const {error}=await supabaseClient.auth.resend({
     type:"signup",
     email,
-    options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/foreign-trade-calculator/"}
+    options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/-foreign-trade-calculator/"}
   });
   if(error){
     status.textContent="重新发送失败："+error.message+"。请稍后再试。";
