@@ -149,6 +149,7 @@ th{color:#966a16}
   <div class="actions" id="authActions">
     <button class="gold-btn" onclick="handleAuth('signin')">登录</button>
     <button class="secondary" onclick="handleAuth('signup')">注册新账户</button>
+    <button class="secondary" onclick="handleResendConfirmation()">重新发送验证邮件</button>
   </div>
   <div class="actions hidden" id="signedInActions">
     <button class="secondary" onclick="handleAuth('signout')">退出登录</button>
@@ -536,7 +537,7 @@ async function handleAuth(action){
   if(!email||!password){alert("请填写邮箱和密码");return}
   status.textContent=action==="signup"?"正在注册账户……":"正在登录……";
   const result=action==="signup"
-    ? await supabaseClient.auth.signUp({email,password})
+    ? await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/foreign-trade-calculator/"}})
     : await supabaseClient.auth.signInWithPassword({email,password});
   if(result.error){
     status.textContent=(action==="signup"?"注册失败：":"登录失败：")+result.error.message;
@@ -547,6 +548,27 @@ async function handleAuth(action){
   }else{
     status.textContent="账户验证成功，正在加载你的订单……";
   }
+}
+
+async function handleResendConfirmation(){
+  if(!supabaseClient){
+    document.getElementById("authStatus").textContent="云端服务尚未连接，请刷新页面重试。";
+    return;
+  }
+  const email=document.getElementById("authEmail").value.trim();
+  if(!email){alert("请先填写注册时使用的邮箱");return}
+  const status=document.getElementById("authStatus");
+  status.textContent="正在重新发送验证邮件……";
+  const {error}=await supabaseClient.auth.resend({
+    type:"signup",
+    email,
+    options:{emailRedirectTo:"https://luciandavidchen-gif.github.io/foreign-trade-calculator/"}
+  });
+  if(error){
+    status.textContent="重新发送失败："+error.message+"。请稍后再试。";
+    return;
+  }
+  status.textContent="已提交重新发送请求。请检查邮箱收件箱和垃圾邮件文件夹。";
 }
 
 async function initSupabase(){
